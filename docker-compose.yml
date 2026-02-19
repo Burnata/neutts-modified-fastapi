@@ -1,0 +1,26 @@
+services:
+  neutts:
+    build: .
+    container_name: neutts-api
+    restart: unless-stopped
+    ports:
+      - "8880:8000"
+    environment:
+      PYTHONUNBUFFERED: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+      OMP_NUM_THREADS: "8"
+      MKL_NUM_THREADS: "8"
+      OPENBLAS_NUM_THREADS: "8"
+      NUMEXPR_NUM_THREADS: "8"
+      VECLIB_MAXIMUM_THREADS: "8"
+
+      # Optional overrides for your server:
+      # BACKBONE_REPO: "neuphonic/neutts-nano-q8-gguf"
+      # CODEC_REPO: "neuphonic/distill-neucodec"
+      # BACKBONE_DEVICE: "cpu"
+      # CODEC_DEVICE: "cpu"
+      # SR: "24000"
+      # DATA_DIR: "/data"
+
+    volumes:
+      - ./data:/data

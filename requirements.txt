@@ -1,0 +1,17 @@
+# ---- PyTorch CPU wheels ----
+--extra-index-url https://download.pytorch.org/whl/cpu
+
+# ---- API ----
+fastapi==0.115.7
+uvicorn[standard]==0.30.6
+
+# ---- Audio ----
+soundfile==0.12.1
+numpy
+librosa
+
+# ---- Torch CPU ----
+torch==2.8.0+cpu
+torchaudio==2.8.+cpu
+python-multipart
+llama-cpp-python
