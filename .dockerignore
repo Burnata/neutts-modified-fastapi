@@ -1,0 +1,19 @@
+.git
+.gitignore
+.venv
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.log
+
+# Runtime data and model caches (mounted volume, not image content)
+data/
+
+# Local editor/OS artifacts
+.vscode/
+.idea/
+*.swp
+*.tmp
+Thumbs.db
+Desktop.ini

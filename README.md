@@ -30,6 +30,7 @@ A lightweight FastAPI server that provides:
 
 - saved voices
 - generated WAV files
+- model caches (Hugging Face / Torch), so models are downloaded once
 
 ---
 
@@ -53,6 +54,12 @@ docker run -d \
   -v "$(pwd)/data:/data" \
   -e PYTHONUNBUFFERED=1 \
   -e PYTHONDONTWRITEBYTECODE=1 \
+  -e HF_HOME=/data/.cache/huggingface \
+  -e HUGGINGFACE_HUB_CACHE=/data/.cache/huggingface/hub \
+  -e TRANSFORMERS_CACHE=/data/.cache/huggingface/transformers \
+  -e TORCH_HOME=/data/.cache/torch \
+  -e XDG_CACHE_HOME=/data/.cache \
+  -e WARM_VOICE_CACHE_ON_STARTUP=0 \
   -e OMP_NUM_THREADS=8 \
   -e MKL_NUM_THREADS=8 \
   -e OPENBLAS_NUM_THREADS=8 \
@@ -177,6 +184,34 @@ Set close to your physical cores.
 
 ---
 
+### Prevent model re-downloads across restarts
+
+Keep these env vars pointed to a persistent volume (`/data`):
+
+```
+HF_HOME=/data/.cache/huggingface
+HUGGINGFACE_HUB_CACHE=/data/.cache/huggingface/hub
+TRANSFORMERS_CACHE=/data/.cache/huggingface/transformers
+TORCH_HOME=/data/.cache/torch
+XDG_CACHE_HOME=/data/.cache
+```
+
+First run downloads model files; next runs should reuse cache.
+
+---
+
+### Faster startup with many voices
+
+Disable eager voice ref-code warmup (enabled by env):
+
+```
+WARM_VOICE_CACHE_ON_STARTUP=0
+```
+
+This makes startup faster; the first request per voice does the one-time encode.
+
+---
+
 ### Avoid disk I/O when possible
 
 Use:
@@ -192,6 +227,17 @@ to return audio bytes directly.
 ### Serialize inference (optional)
 
 For CPU models, avoid many concurrent requests. One worker is usually fastest.
+
+---
+
+### Faster model choices (speed/quality tradeoff)
+
+Use smaller repos in `docker-compose.yml` if latency matters more than quality:
+
+```
+BACKBONE_REPO=neuphonic/neutts-nano-q8-gguf
+CODEC_REPO=neuphonic/distill-neucodec
+```
 
 ---
 

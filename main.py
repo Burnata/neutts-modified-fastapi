@@ -5,7 +5,7 @@ import time
 import uuid
 import shutil
 from pathlib import Path
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, List
 
 import numpy as np
 import soundfile as sf
@@ -33,6 +33,13 @@ SAMPLES_DIR = Path(__file__).resolve().parent / "samples"
 
 # If you want to cap uploads
 MAX_REF_AUDIO_MB = float(os.getenv("MAX_REF_AUDIO_MB", "50"))
+WARM_VOICE_CACHE_ON_STARTUP = os.getenv("WARM_VOICE_CACHE_ON_STARTUP", "0").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+    "on",
+}
+TTS_CHUNK_SILENCE_MS = int(os.getenv("TTS_CHUNK_SILENCE_MS", "70"))
 
 # In-memory cache: keyword -> ref_codes (object returned by tts.encode_reference)
 _ref_cache: Dict[str, Any] = {}
@@ -135,6 +142,84 @@ def encode_audio_bytes(wav: np.ndarray, sr: int, response_format: str) -> bytes:
     raise HTTPException(400, "response_format must be one of: wav, pcm")
 
 
+def normalize_tts_text(text: str) -> str:
+    """
+    Light normalization before synthesis.
+    Keeps punctuation but flattens multiline/bulleted formatting that often harms long-form generation.
+    """
+    if text is None:
+        return ""
+    txt = text.replace("\r", " ").replace("\n", " ")
+    txt = re.sub(r"\s+", " ", txt).strip()
+    return txt
+
+
+def split_text_into_chunks(text: str) -> List[str]:
+    """
+    Split text on sentence-like boundaries for stable long-form synthesis.
+    A boundary is created whenever a '.' or ':' appears.
+    """
+    text = (text or "").strip()
+    if not text:
+        return []
+
+    chunks: List[str] = []
+    current: List[str] = []
+
+    for i, ch in enumerate(text):
+        current.append(ch)
+        if ch == ".":
+            prev_c = text[i - 1] if i > 0 else ""
+            next_c = text[i + 1] if i + 1 < len(text) else ""
+            if prev_c.isdigit() and next_c.isdigit():
+                continue
+        if ch in ".:":
+            chunk = "".join(current).strip()
+            if chunk and chunk not in {".", ":"}:
+                chunks.append(chunk)
+            current = []
+
+    tail = "".join(current).strip()
+    if tail:
+        chunks.append(tail)
+
+    return chunks or [text]
+
+
+def infer_chunked_text(
+    model: NeuTTS,
+    text: str,
+    ref_codes,
+    ref_text: str,
+) -> tuple[np.ndarray, float, List[str], str]:
+    """
+    Run TTS on chunked text and concatenate outputs.
+    """
+    clean_text = normalize_tts_text(text)
+    chunks = split_text_into_chunks(clean_text)
+    if not chunks:
+        raise HTTPException(400, "text is empty")
+
+    pause_samples = max(0, int((TTS_CHUNK_SILENCE_MS / 1000.0) * SR))
+    parts: List[np.ndarray] = []
+    infer_total_s = 0.0
+
+    for i, chunk in enumerate(chunks):
+        t0 = now()
+        chunk_wav = model.infer(chunk, ref_codes, ref_text)
+        infer_total_s += (now() - t0)
+        if len(chunk_wav) > 0:
+            parts.append(chunk_wav)
+        if pause_samples > 0 and i < len(chunks) - 1:
+            parts.append(np.zeros(pause_samples, dtype=np.float32))
+
+    if not parts:
+        raise HTTPException(500, "Model produced empty audio")
+
+    wav = np.concatenate(parts).astype(np.float32, copy=False)
+    return wav, infer_total_s, chunks, clean_text
+
+
 def load_ref_codes(keyword: str):
     """
     Load/calc cached ref_codes for a keyword.
@@ -197,12 +282,15 @@ def startup():
     print(f"[startup] NeuTTS loaded in {dt:.3f}s")
     print(f"[startup] voices_dir={VOICES_DIR} outputs_dir={OUTPUTS_DIR}")
 
-    # Warm cache for all available voices
-    for kw in list_voice_keywords():
-        try:
-            _ = load_ref_codes(kw)
-        except HTTPException as exc:
-            print(f"[startup] cache warmup failed keyword={kw}: {exc.detail}")
+    if WARM_VOICE_CACHE_ON_STARTUP:
+        # Warm cache for all available voices
+        for kw in list_voice_keywords():
+            try:
+                _ = load_ref_codes(kw)
+            except HTTPException as exc:
+                print(f"[startup] cache warmup failed keyword={kw}: {exc.detail}")
+    else:
+        print("[startup] voice cache warmup disabled (WARM_VOICE_CACHE_ON_STARTUP=0)")
 
 
 # Serve outputs as static files (download URLs)
@@ -389,9 +477,7 @@ def tts_generate(
     ref_text = read_text_file(paths["ref_text"])
     ref_codes = load_ref_codes(kw)
 
-    t0 = now()
-    wav = tts.infer(text, ref_codes, ref_text)
-    infer_s = now() - t0
+    wav, infer_s, chunks, clean_text = infer_chunked_text(tts, text, ref_codes, ref_text)
 
     # optional normalize
     if normalize and len(wav) > 0:
@@ -426,6 +512,9 @@ def tts_generate(
             "ok": True,
             "keyword": kw,
             "id": out_id,
+            "chunks": len(chunks),
+            "input_chars": len(text),
+            "normalized_chars": len(clean_text),
             "sr": SR,
             "samples": int(len(wav)),
             "audio_seconds": audio_s,
@@ -502,10 +591,8 @@ async def openai_tts(request: Request):
     ref_text = read_text_file(paths["ref_text"])
     ref_codes = load_ref_codes(kw)
 
-    t0 = now()
-    wav = tts.infer(text, ref_codes, ref_text)
-    infer_s = now() - t0
-    _ = infer_s
+    wav, infer_s, chunks, clean_text = infer_chunked_text(tts, text, ref_codes, ref_text)
+    _ = (infer_s, chunks, clean_text)
 
     # speed is accepted for compatibility but not applied
     wav_bytes = encode_audio_bytes(wav, SR, response_format)

@@ -8,11 +8,19 @@ services:
     environment:
       PYTHONUNBUFFERED: "1"
       PYTHONDONTWRITEBYTECODE: "1"
+      # Persist model caches in /data so container recreation does not trigger re-downloads.
+      HF_HOME: "/data/.cache/huggingface"
+      HUGGINGFACE_HUB_CACHE: "/data/.cache/huggingface/hub"
+      TRANSFORMERS_CACHE: "/data/.cache/huggingface/transformers"
+      TORCH_HOME: "/data/.cache/torch"
+      XDG_CACHE_HOME: "/data/.cache"
       OMP_NUM_THREADS: "8"
       MKL_NUM_THREADS: "8"
       OPENBLAS_NUM_THREADS: "8"
       NUMEXPR_NUM_THREADS: "8"
       VECLIB_MAXIMUM_THREADS: "8"
+      # Disable eager ref-code warmup by default to reduce startup latency.
+      WARM_VOICE_CACHE_ON_STARTUP: "0"
 
       # Optional overrides for your server:
       # BACKBONE_REPO: "neuphonic/neutts-nano-q8-gguf"
